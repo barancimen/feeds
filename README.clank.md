@@ -102,6 +102,16 @@ npm run deploy                                   # = node build.mjs --api https:
 The API base URL (which may include a path, like `/feeds`) is baked into the builds (`@connect`/`@updateURL` in the userscript, `host_permissions` in the
 manifest), so rebuild with `--api` before deploying.
 
+Optional: email the admin when a feed is created, through ntfy.sh. ntfy.sh refuses anonymous email, so make an account, verify
+the address under Account, and create an access token there. Then set two Worker secrets (`cd worker`):
+
+```sh
+npx wrangler secret put NTFY_TOKEN   # the access token
+npx wrangler secret put NTFY_URL     # https://ntfy.sh/<long random topic>
+```
+
+The Worker sends `X-Email: yes`, which means the account's verified address, so the address is not in this repo or in the secrets.
+
 ## Install
 
 - **Userscript**: open `https://gestaltschaft.com/feeds/x-feed-share.user.js` with Tampermonkey or Violentmonkey installed

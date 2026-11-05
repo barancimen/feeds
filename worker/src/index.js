@@ -38,9 +38,9 @@ const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(d
 });
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     try {
-      return await route(req, env);
+      return await route(req, env, ctx);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status);
       console.error(e);
@@ -52,7 +52,7 @@ export default {
   },
 };
 
-async function route(req, env) {
+async function route(req, env, ctx) {
   const url = new URL(req.url);
   const { base, path: p } = splitBase(url.pathname);
   const m = req.method;
@@ -74,7 +74,7 @@ async function route(req, env) {
   }
   if (p === '/api/feeds') {
     if (m === 'GET') return listFeeds(env, url);
-    if (m === 'POST') return createFeed(req, env);
+    if (m === 'POST') return createFeed(req, env, ctx);
   }
   if (p === '/api/search' && m === 'GET') return search(req, env, url);
   // The userscript checks this to offer updates.
@@ -167,7 +167,7 @@ function publicFeed(r) {
 
 // ---------- handlers ----------
 
-async function createFeed(req, env) {
+async function createFeed(req, env, ctx) {
   const now = Date.now();
   const recent = await env.DB.prepare(`SELECT COUNT(*) AS n, MIN(created_at) AS first FROM
     (SELECT created_at FROM feeds WHERE created_at > ?1 ORDER BY created_at DESC LIMIT ?2)`).bind(now - HOUR, CREATES_PER_HOUR).first();
@@ -180,7 +180,24 @@ async function createFeed(req, env) {
   const label = cleanLabel(body?.label);
   await env.DB.prepare('INSERT INTO feeds (id, token_hash, label, created_at) VALUES (?, ?, ?, ?)')
     .bind(id, await sha256(token), label, now).run();
+  ctx.waitUntil(notifyNewFeed(env, id, label));
   return json({ id, token, label }, 201);
+}
+
+// Emails the admin through ntfy.sh. `X-Email: yes` means the verified address of the account that owns NTFY_TOKEN,
+// so the address is not stored here. Off unless both secrets are set. A failure never affects the new feed.
+async function notifyNewFeed(env, id, label) {
+  if (!env.NTFY_URL || !env.NTFY_TOKEN) return;
+  try {
+    const res = await fetch(env.NTFY_URL, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.NTFY_TOKEN}`, 'x-email': 'yes', 'x-title': 'New feed' },
+      body: `${label}\n${env.PUBLIC_URL}/f/${id}`,
+    });
+    if (!res.ok) console.error(`ntfy: ${res.status} ${await res.text()}`);
+  } catch (e) {
+    console.error(`ntfy: ${e.message}`);
+  }
 }
 
 async function pushItems(req, env, id) {

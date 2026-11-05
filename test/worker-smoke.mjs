@@ -34,7 +34,14 @@ const oembed = (handle, htmlText) => ({ status: 200, body: JSON.stringify({
   url: `https://x.com/${handle}/status/1`, author_name: handle, author_url: `https://x.com/${handle}`,
   html: `<blockquote class="twitter-tweet"><p lang="en" dir="ltr">${htmlText}</p>&mdash; ${handle} (@${handle}) <a href="#">October 28, 2026</a></blockquote>`,
   type: 'rich', provider_name: 'X', version: '1.0' }) });
+const ntfyAsked = [];
 const oembedServer = http.createServer((req, res) => {
+  if (req.url === '/ntfy') {
+    let body = '';
+    req.on('data', d => { body += d; });
+    req.on('end', () => { ntfyAsked.push({ headers: req.headers, body }); res.end('{}'); });
+    return;
+  }
   const target = new URL(req.url, 'http://x').searchParams.get('url') || '';
   mockAsked.push(target);
   const r = mock.get(target.split('/').pop()) || { status: 404, body: '<html>not found</html>' };
@@ -46,7 +53,7 @@ const OEMBED = `http://127.0.0.1:${oembedServer.address().port}/oembed`;
 const freshId = (ms = Date.now()) => ((BigInt(ms) - 1288834974657n) << 22n).toString();
 
 const dev = spawn(WRANGLER, ['dev', '--local', '--port', String(PORT), '--persist-to', persist, '--test-scheduled',
-  '--var', `OEMBED_URL:${OEMBED}`],
+  '--var', `OEMBED_URL:${OEMBED}`, '--var', `NTFY_URL:http://127.0.0.1:${oembedServer.address().port}/ntfy`, '--var', 'NTFY_TOKEN:tk_test'],
   { cwd: WORKER, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 dev.stdout.on('data', d => { log += d; });
@@ -380,6 +387,18 @@ try {
     assert.equal(sql(`SELECT COUNT(*) AS n FROM feeds WHERE id IN ('${P.id}', '${Q.id}')`)[0].n, 0);
     assert.equal((await push(P, recs.slice(0, 1))).status, 404);
     assert.equal(sql('SELECT COUNT(*) AS n FROM tweets')[0].n, 0);
+  });
+
+  await step('emails the admin about a new feed, without an address', async () => {
+    ntfyAsked.length = 0;
+    const { data: f } = await call('POST', '/api/feeds', { label: 'notifyme' });
+    for (let i = 0; i < 50 && !ntfyAsked.length; i++) await new Promise(r => setTimeout(r, 100));
+    assert.equal(ntfyAsked.length, 1);
+    const { headers, body } = ntfyAsked[0];
+    assert.equal(headers.authorization, 'Bearer tk_test');
+    assert.equal(headers['x-email'], 'yes');
+    assert.ok(body.includes('notifyme') && body.includes(`/f/${f.id}`), body);
+    assert.ok(!body.includes(f.token));
   });
 
   console.log(`\n${steps.length} worker checks passed`);
