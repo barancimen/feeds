@@ -31,7 +31,8 @@ and the userscript, so copies installed before the move keep working and update 
    shows the old account's handle.
 3. **Pausing.** Clicking "Feeds" pauses or resumes every account; the "@handle" button next to it switches just
    the signed-in account, and the global switch leaves each account's own switch as it is. Both are remembered,
-   apply to every open tab at once, and posts seen while paused are never uploaded later. Each switch has a thin
+   apply to every open tab at once, and posts seen while paused are never uploaded later. Approving an account in one tab
+   also uploads the posts other open tabs have already loaded. Each switch has a thin
    glowing outline, green when on and red when paused (the account's is also red until it is set up). A green
    dot on Feeds means posts are being shared right now; it only turns invisible, so nothing moves. The small ▾
    on Feeds opens the panel. "Share my Following feed" and "Share my For You feed" start ticked; unticking one

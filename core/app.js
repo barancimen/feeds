@@ -90,11 +90,15 @@ export function startApp({ win, request, store, apiOrigin, version = null, updat
     for (const k of KINDS) uploaderFor(uid).add(k, tabFor(uid).recent[k]);
   }
 
-  // Settings changed in another tab (a pause, a new feed, a finished verification).
+  // Settings changed in another tab (a pause, a new feed, a finished verification). A feed approved there also
+  // shares what this tab has already seen; adding is skipped unless sharing is on, and posts are only added once.
   function reconcile() {
     for (const uid of new Set([...Object.keys(tabs), ...uploaders.keys()])) {
-      if (settings.paused || (acct(uid)?.paused && acct(uid).feed)) forget(uid);
-      else uploaders.get(uid)?.flush();
+      const a = acct(uid);
+      if (settings.paused || (a?.paused && a.feed)) { forget(uid); continue; }
+      if (a && !a.feed) dropQueue(uid); // deleted there: a new feed must get this tab's posts again
+      shareRecent(uid);
+      uploaders.get(uid)?.flush();
     }
   }
 
