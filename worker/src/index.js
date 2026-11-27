@@ -12,6 +12,10 @@ import VIEWER_JS from './viewer.gen.js';
 const HOUR = 36e5;
 const DAY = 864e5;
 const RETENTION_MS = 14 * DAY;
+// Feeds kept past RETENTION_MS so they can be shown in demos: @connectinator's feed. Matched by ID, because
+// anyone can name a feed "@connectinator".
+const DEMO_FEEDS = ['lnu1lpon6j'];
+const DEMO_JSON = JSON.stringify(DEMO_FEEDS);
 const MAX_ITEMS = 1000;          // per feed and kind
 const DAILY_QUOTA = 5000;        // tweets per feed per day
 const MAX_BODY = 512 * 1024;
@@ -77,6 +81,7 @@ async function route(req, env, ctx) {
     if (m === 'POST') return createFeed(req, env, ctx);
   }
   if (p === '/api/search' && m === 'GET') return search(req, env, url);
+  if (p === '/api/verified' && m === 'GET') return listVerified(env);
   // The userscript checks this to offer updates.
   if (p === '/api/version' && m === 'GET') return json({ version: VERSION }, 200, { 'cache-control': 'public, max-age=300' });
   const v = p.match(/^\/api\/feeds\/([a-z0-9]{10})\/verify(\/check)?$/);
@@ -162,7 +167,8 @@ const int = (v, d) => (Number.isSafeInteger(Number(v)) && v !== null && v !== ''
 function publicFeed(r) {
   return { id: r.id, label: r.label, created_at: r.created_at, last_push_at: r.last_push_at,
     foryou_at: r.foryou_at, following_at: r.following_at,
-    verified_handle: r.verified_handle ?? null, verified_at: r.verified_at ?? null };
+    verified_handle: r.verified_handle ?? null, verified_at: r.verified_at ?? null,
+    ...(DEMO_FEEDS.includes(r.id) ? { demo: true } : {}) };
 }
 
 // ---------- handlers ----------
@@ -254,11 +260,11 @@ async function listFeeds(env, url) {
   const like = q ? `%${q.replace(/[\\%_]/g, c => '\\' + c)}%` : null;
   const [cs, cid] = (url.searchParams.get('before') || '').split('.');
   const { results } = await env.DB.prepare(
-    `SELECT * FROM feeds WHERE last_push_at > ?1 AND merged_into IS NULL
+    `SELECT * FROM feeds WHERE (last_push_at > ?1 OR id IN (SELECT value FROM json_each(?6))) AND merged_into IS NULL
        AND (last_push_at < ?2 OR (last_push_at = ?2 AND id > ?3))
        AND (?4 IS NULL OR label LIKE ?4 ESCAPE '\\')
      ORDER BY last_push_at DESC, id ASC LIMIT ?5`,
-  ).bind(Date.now() - RETENTION_MS, int(cs, Number.MAX_SAFE_INTEGER), FEED_ID.test(cid) ? cid : '', like, limit).all();
+  ).bind(Date.now() - RETENTION_MS, int(cs, Number.MAX_SAFE_INTEGER), FEED_ID.test(cid) ? cid : '', like, limit, DEMO_JSON).all();
   const last = results[results.length - 1];
   return json({
     feeds: results.map(publicFeed),
@@ -291,10 +297,19 @@ async function search(req, env, url) {
   return json({
     results: results.map(r => ({
       tweet: JSON.parse(r.data),
-      seen: JSON.parse(r.seen).sort((a, b) => b.session - a.session).slice(0, 10),
+      seen: JSON.parse(r.seen).sort((a, b) => b.session - a.session).slice(0, 10)
+        .map(s => (DEMO_FEEDS.includes(s.feed_id) ? { ...s, demo: true } : s)),
     })),
     next: results.length === limit && offset + limit <= 500 ? offset + limit : null,
   }, 200, { 'cache-control': 'public, max-age=30' });
+}
+
+// Every X account that has a verified feed, so pages and the widget can mark its name.
+async function listVerified(env) {
+  const { results } = await env.DB.prepare(
+    'SELECT DISTINCT verified_handle AS h FROM feeds WHERE verified_handle IS NOT NULL AND merged_into IS NULL ORDER BY h',
+  ).all();
+  return json({ handles: results.map(r => r.h) }, 200, { 'cache-control': 'public, max-age=300' });
 }
 
 async function getFeed(env, id, url) {
@@ -393,15 +408,16 @@ async function deleteFeed(req, env, id) {
 }
 
 export async function gc(env, now) {
+  const kept = 'NOT IN (SELECT value FROM json_each(?2))';
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM items WHERE session < ?').bind(now - RETENTION_MS),
+    env.DB.prepare(`DELETE FROM items WHERE session < ?1 AND feed_id ${kept}`).bind(now - RETENTION_MS, DEMO_JSON),
     env.DB.prepare(`DELETE FROM items WHERE rowid IN (SELECT rowid FROM (SELECT rowid, ROW_NUMBER() OVER
       (PARTITION BY feed_id, kind ORDER BY session DESC, pos ASC) AS rn FROM items) WHERE rn > ?)`).bind(MAX_ITEMS),
     // Left by an upload that raced its feed's deletion.
     env.DB.prepare('DELETE FROM items WHERE NOT EXISTS (SELECT 1 FROM feeds WHERE feeds.id = items.feed_id)'),
     env.DB.prepare('DELETE FROM tweets WHERE NOT EXISTS (SELECT 1 FROM items WHERE items.hash = tweets.hash)'),
-    env.DB.prepare('UPDATE feeds SET foryou_at = NULL WHERE foryou_at < ?').bind(now - RETENTION_MS),
-    env.DB.prepare('UPDATE feeds SET following_at = NULL WHERE following_at < ?').bind(now - RETENTION_MS),
+    env.DB.prepare(`UPDATE feeds SET foryou_at = NULL WHERE foryou_at < ?1 AND id ${kept}`).bind(now - RETENTION_MS, DEMO_JSON),
+    env.DB.prepare(`UPDATE feeds SET following_at = NULL WHERE following_at < ?1 AND id ${kept}`).bind(now - RETENTION_MS, DEMO_JSON),
   ]);
 }
 

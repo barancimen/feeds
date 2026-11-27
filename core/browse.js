@@ -1,11 +1,17 @@
 // Directory, feed and search views, shared by the on-x.com panel and the public web page.
 // `nav` = { home(), openFeed(id, kind?), search(q, feedId?, feedLabel?) } lets each host route its own way.
 
-import { ago, el, isolateKeys, renderTweet, sessionLabel } from './render.js';
+import { ago, backButton, el, goldCheck, isolateKeys, renderTweet, sessionLabel } from './render.js';
 import { isHandle } from './safe.js';
 
 const KIND_TABS = [['foryou', 'For You'], ['following', 'Following']];
 const KIND_NAME = Object.fromEntries(KIND_TABS);
+const RETENTION_MS = 14 * 864e5;
+const DEMO_NOTE = '(this feed is kept beyond 14 days for demo purposes)';
+
+// A demo feed's posts outlive the 14-day expiry, so ages older than that say why.
+const pastExpiry = (ms, demo) => !!(demo && ms && Date.now() - ms > RETENTION_MS);
+const age = (ms, demo) => (pastExpiry(ms, demo) ? `${ago(ms)} ${DEMO_NOTE}` : ago(ms));
 
 function errorText(e) {
   if (e.status === 400) return 'Type at least one word to search for.';
@@ -37,11 +43,15 @@ const searchBox = (doc, ...parts) => { const b = el(doc, 'div', 'xfs-searchbox')
 
 const moreButton = doc => el(doc, 'button', 'xfs-btn xfs-more', 'Load more');
 
-// "✓ @handle" for feeds whose publisher proved control of that X account. A link where allowed.
-function badge(doc, handle, asLink) {
+// The gold check (and "@handle" when the feed's name is something else) for feeds whose publisher proved
+// control of that X account. A link to the account where allowed.
+function badge(doc, handle, asLink, label) {
   if (!isHandle(handle)) return null;
-  const b = el(doc, asLink ? 'a' : 'span', 'xfs-badge', `✓ @${handle}`);
-  b.title = `Published by @${handle} (account verified)`;
+  const title = `Published by @${handle} (account verified)`;
+  const b = el(doc, asLink ? 'a' : 'span', 'xfs-badge');
+  b.append(goldCheck(doc, title));
+  if (label?.toLowerCase() !== `@${handle}`.toLowerCase()) b.append(doc.createTextNode(`@${handle}`));
+  b.title = title;
   if (asLink) { b.href = `https://x.com/${handle}`; b.target = '_blank'; b.rel = 'noopener noreferrer'; }
   return b;
 }
@@ -51,9 +61,9 @@ function feedButton(doc, f, nav) {
   const kinds = KIND_TABS.filter(([k]) => f[`${k}_at`]).map(([, name]) => name).join(' · ');
   const name = el(doc, 'div', 'xfs-row');
   name.append(el(doc, 'span', 'xfs-label', f.label));
-  const v = badge(doc, f.verified_handle, false);
+  const v = badge(doc, f.verified_handle, false, f.label);
   if (v) name.append(v);
-  b.append(name, el(doc, 'div', 'xfs-muted xfs-small', `${kinds || 'No recent posts'} · active ${ago(f.last_push_at)}`));
+  b.append(name, el(doc, 'div', 'xfs-muted xfs-small', `${kinds || 'No recent posts'} · active ${age(f.last_push_at, f.demo)}`));
   b.onclick = () => nav.openFeed(f.id);
   return b;
 }
@@ -91,8 +101,7 @@ export async function renderDirectory(doc, mount, api, nav) {
 export async function renderSearch(doc, mount, api, q, nav, opts = {}) {
   const { feed, feedLabel } = opts;
   const top = el(doc, 'div', 'xfs-feedhead');
-  const back = el(doc, 'button', 'xfs-btn', feed ? '← Back to feed' : '← All feeds');
-  back.onclick = () => (feed ? nav.openFeed(feed) : nav.home());
+  const back = backButton(doc, feed ? 'Back to feed' : 'All feeds', () => (feed ? nav.openFeed(feed) : nav.home()));
   const row = el(doc, 'div', 'xfs-row');
   row.append(back);
   top.append(row);
@@ -154,14 +163,20 @@ export async function renderSearch(doc, mount, api, q, nav, opts = {}) {
 function seenLine(doc, seen, nav, scoped) {
   const line = el(doc, 'div', 'xfs-seen', scoped ? 'Seen ' : 'Seen in ');
   const shown = scoped ? seen.slice(0, 1) : seen.slice(0, 3);
+  let note = false;
   for (const s of shown) {
-    const who = isHandle(s.verified) ? `✓ @${s.verified}` : s.label;
-    const text = scoped ? `${KIND_NAME[s.kind] || s.kind} · ${ago(s.session)}` : `${who} · ${KIND_NAME[s.kind] || s.kind} · ${ago(s.session)}`;
-    const chip = el(doc, 'button', 'xfs-chip', text);
+    const where = `${KIND_NAME[s.kind] || s.kind} · ${ago(s.session)}`;
+    note ||= pastExpiry(s.session, s.demo);
+    const chip = el(doc, 'button', 'xfs-chip');
+    if (scoped) chip.textContent = where;
+    else if (isHandle(s.verified)) chip.append(doc.createTextNode(`@${s.verified}`), goldCheck(doc, `Published by @${s.verified} (account verified)`),
+      doc.createTextNode(` · ${where}`));
+    else chip.textContent = `${s.label} · ${where}`;
     chip.onclick = () => nav.openFeed(s.feed_id, s.kind);
     line.append(chip);
   }
   if (!scoped && seen.length > shown.length) line.append(el(doc, 'span', null, `+${seen.length - shown.length} more`));
+  if (note) line.append(el(doc, 'span', null, DEMO_NOTE));
   return line;
 }
 
@@ -177,13 +192,9 @@ export async function renderFeed(doc, mount, api, id, opts = {}) {
 
   function drawHead(feed) {
     const top = el(doc, 'div', 'xfs-row');
-    if (opts.back) {
-      const b = el(doc, 'button', 'xfs-btn', '← All feeds');
-      b.onclick = opts.back;
-      top.append(b);
-    }
+    if (opts.back) top.append(backButton(doc, 'All feeds', opts.back));
     top.append(el(doc, 'span', 'xfs-label', feed.label));
-    const v = badge(doc, feed.verified_handle, true);
+    const v = badge(doc, feed.verified_handle, true, feed.label);
     if (v) top.append(v);
     const tabs = el(doc, 'div', 'xfs-row');
     for (const [k, name] of KIND_TABS) {
@@ -203,7 +214,8 @@ export async function renderFeed(doc, mount, api, id, opts = {}) {
       ? `Published by @${feed.verified_handle}, who proved control of that account on ${new Date(feed.verified_at).toLocaleDateString()}.`
       : 'The name is self-described and not verified.';
     head.replaceChildren(top, tabs, el(doc, 'div', 'xfs-muted xfs-small',
-      `${who} Posts are shown as the publisher uploaded them; open one on X to check it. Entries expire after 14 days.`));
+      `${who} Posts are shown as the publisher uploaded them; open one on X to check it. ` +
+      (feed.demo ? 'This feed is kept beyond 14 days for demo purposes.' : 'Entries expire after 14 days.')));
     if (opts.onSearch) head.append(searchForm(doc, 'Search only this feed', '', q => opts.onSearch(q, feed.label)));
   }
 

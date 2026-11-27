@@ -59,7 +59,78 @@ export const CSS = `
   color:var(--fg);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .xfs-chip:hover{background:var(--hover)}
 .xfs-badge{display:inline-flex;align-items:center;gap:3px;font-size:13px;font-weight:700;color:var(--accent)!important;white-space:nowrap}
+.xfs-head .xfs-gold{align-self:center}
+.xfs-back svg{width:1em;height:1em;vertical-align:-.145em;margin-right:6px}
 `;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgPaths(doc, viewBox, paths) {
+  const svg = doc.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', viewBox);
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [d, stroke, width] of paths) {
+    const p = doc.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    p.setAttribute('fill', 'none');
+    p.setAttribute('stroke', stroke);
+    p.setAttribute('stroke-width', width);
+    p.setAttribute('stroke-linecap', 'round');
+    p.setAttribute('stroke-linejoin', 'round');
+    svg.append(p);
+  }
+  return svg;
+}
+
+// The thick, glowing gold check for X accounts that publish a verified feed. A bare check rather than X's
+// seal shapes, so it can't be mistaken for X's own badges. Styled inline because it is also put into x.com's
+// own page, where none of our CSS applies.
+const CHECK = 'M5 12.5l4.5 4.5L19 7.5';
+export function goldCheck(doc, title) {
+  const s = doc.createElement('span');
+  s.className = 'xfs-gold';
+  s.title = title;
+  s.setAttribute('role', 'img');
+  s.setAttribute('aria-label', title);
+  const st = s.style;
+  st.setProperty('display', 'inline-flex');
+  st.setProperty('flex', 'none');
+  st.setProperty('width', '1.25em');
+  st.setProperty('height', '1.25em');
+  st.setProperty('margin', '0 1px 0 3px');
+  st.setProperty('vertical-align', '-.25em');
+  st.setProperty('filter', 'drop-shadow(0 0 1.5px rgba(255,200,40,.95)) drop-shadow(0 0 5px rgba(255,170,0,.7))');
+  const svg = svgPaths(doc, '0 0 24 24', [[CHECK, '#8f5d00', 8.5], [CHECK, '#ffc928', 5]]);
+  svg.setAttribute('width', '100%');
+  svg.setAttribute('height', '100%');
+  s.append(svg);
+  return s;
+}
+
+// "← label" with a drawn arrow, centred on the text's capital letters whatever the font.
+export function backButton(doc, text, onclick) {
+  const b = el(doc, 'button', 'xfs-btn xfs-back');
+  b.append(svgPaths(doc, '0 0 16 16', [['M13.5 8H3M7.5 3.5L3 8l4.5 4.5', 'currentColor', 2.4]]), doc.createTextNode(text));
+  b.onclick = onclick;
+  return b;
+}
+
+// X accounts (lowercase) that have a verified feed. Their names get the gold check in tweet cards.
+let verified = new Set();
+const checkTitle = h => `@${h} publishes a verified feed`;
+
+// Also marks names in cards already drawn inside `roots`.
+export function setVerified(handles, ...roots) {
+  verified = new Set((handles || []).filter(h => typeof h === 'string').map(h => h.toLowerCase()));
+  for (const root of roots) {
+    for (const a of root.querySelectorAll('a.xfs-name[data-handle]')) {
+      const h = a.dataset.handle;
+      const mark = a.nextElementSibling?.classList.contains('xfs-gold') ? a.nextElementSibling : null;
+      if (verified.has(h.toLowerCase()) && !mark) a.after(goldCheck(root.ownerDocument || root, checkTitle(h)));
+      else if (!verified.has(h.toLowerCase()) && mark) mark.remove();
+    }
+  }
+}
 
 // Keep keystrokes in our inputs away from the page: x.com binds single-letter shortcuts on the document.
 export function isolateKeys(input) {
@@ -168,7 +239,10 @@ function tweetBody(doc, r, nested) {
   const main = el(doc, 'div');
   const head = el(doc, 'div', 'xfs-head');
   if (nested && r.author.avatar) head.append(img(doc, r.author.avatar, 'xfs-av'));
-  head.append(link(doc, profileUrl(r.author.handle), 'xfs-name', r.author.name));
+  const name = link(doc, profileUrl(r.author.handle), 'xfs-name', r.author.name);
+  name.dataset.handle = r.author.handle;
+  head.append(name);
+  if (verified.has(r.author.handle.toLowerCase())) head.append(goldCheck(doc, checkTitle(r.author.handle)));
   head.append(link(doc, profileUrl(r.author.handle), 'xfs-handle', '@' + r.author.handle));
   head.append(el(doc, 'span', 'xfs-muted', '·'));
   const time = link(doc, statusUrl(r), 'xfs-time', relTime(r.created_at) || 'open');

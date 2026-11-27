@@ -4,7 +4,7 @@ Share your X home feed (For You and/or Following) publicly, and browse feeds oth
 panel on x.com, or on a public web page that needs nothing installed.
 
 - **Widget**: one core, shipped as a userscript (Tampermonkey / Violentmonkey) and a Chrome MV3 extension.
-- **Backend**: one Cloudflare Worker + D1. Public reads, token-authenticated writes, 14-day retention.
+- **Backend**: one Cloudflare Worker + D1. Public reads, token-authenticated writes, 14-day retention (one demo feed is kept longer).
 
 **Live:** https://gestaltschaft.com/feeds. Install the userscript from
 [`/feeds/x-feed-share.user.js`](https://gestaltschaft.com/feeds/x-feed-share.user.js).
@@ -57,7 +57,8 @@ and the userscript, so copies installed before the move keep working and update 
 
 ## Verifying who publishes a feed
 
-Publishers can prove they control an X account, which puts "✓ @handle" on their feed:
+Publishers can prove they control an X account, which puts a gold check next to their feed's name (with the
+@handle too, if the feed's name is something else):
 
 1. **Verify it's you** asks the Worker for a one-time code (valid 30 min) and opens X's own composer through
    a Web Intent (`x.com/intent/post?text=…`) with "Verifying that I publish my X Feed Share feed. Code: …"
@@ -77,6 +78,13 @@ first. Its posts move over, and its ID and token keep working but lead to the fi
 proves nothing. Verification proves who publishes a feed, not that
 its posts are really their timeline. Posts from protected accounts can't be checked through oEmbed.
 
+Every account with a verified feed also gets the gold check next to its name wherever it appears, which the
+widget and the public page learn from `GET /api/verified`. On the public page and in the panel this is in the
+post cards. On x.com the widget adds it to post headers, quoted posts, user lists, hover cards and the profile
+header, after X's own check and company logo (`core/xmarks.js`). X's markup changes often, so it looks for a name
+that links to the profile with the @handle close by, rather than for X's class names. The check is a thick gold
+tick with a glow and no seal shape, so it can't be confused with X's badges.
+
 ## API
 
 | Route | |
@@ -86,6 +94,7 @@ its posts are really their timeline. Posts from protected accounts can't be chec
 | `GET /api/search?q=&feed=&kind=&offset=&limit=` | Full-text post search (words AND-ed, last word is a prefix) |
 | `POST /api/feeds` · `POST /api/feeds/:id/items` · `DELETE /api/feeds/:id` | Create, upload (Bearer token), delete |
 | `POST /api/feeds/:id/verify` · `POST /api/feeds/:id/verify/check {tweet_id}` | Get a one-time code; check the post containing it (Bearer token) |
+| `GET /api/verified` | Every X account that has a verified feed, for the gold check |
 | `GET /api/version` | Version of the published userscript (for the update notice) |
 | `GET /privacy` | Privacy policy (linked from the Chrome Web Store listing) |
 
@@ -170,7 +179,7 @@ build.mjs    esbuild -> dist/x-feed-share.user.js, dist/extension/ (+ zip), work
 
 ## Trust model and limits
 
-- Feed names are self-described unless the feed carries a ✓ @handle (see above); content is shown as the publisher uploaded it. Every post
+- Feed names are self-described unless the feed carries the gold check (see above); content is shown as the publisher uploaded it. Every post
   links to the original on X. Tweets are stored per content hash, so a publisher can only affect their own
   copy of a post, never what another feed shows.
 - Everything from the server is re-validated before rendering and built with `textContent`; images load only
@@ -179,5 +188,8 @@ build.mjs    esbuild -> dist/x-feed-share.user.js, dist/extension/ (+ zip), work
   60 s windows, and per-IP hourly counts would mean storing IPs), 30 searches/min per IP, 20 uploads/min and 5,000 posts/day per feed,
   100 posts per upload, newest 1,000 entries per feed and kind, 14-day expiry (daily cron). A search looks
   at the 2,000 newest matching copies, which bounds its cost.
+- @connectinator's feed (`DEMO_FEEDS` in `worker/src/index.js`, matched by feed ID) never expires, so it can be
+  shown in demos. It stays in the directory, and wherever an age over 14 days is shown for it, the page adds
+  "(this feed is kept beyond 14 days for demo purposes)".
 - Not yet: an opt-out list for authors, list timelines.
   If feed creation gets abused, put Turnstile in front of `POST /api/feeds`.

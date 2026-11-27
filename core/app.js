@@ -8,9 +8,11 @@ import { createApi } from './api.js';
 import { installCapture } from './capture.js';
 import { mountPanel } from './panel.js';
 import { createdTweet, extractFeed } from './parse.js';
+import { setVerified } from './render.js';
 import { KINDS } from './safe.js';
 import { createUpdateChecker } from './update.js';
 import { createUploader, FLUSH_MS } from './uploader.js';
+import { createNameMarker } from './xmarks.js';
 
 const SETTINGS_KEY = 'xfs_settings_v2';
 const OLD_SETTINGS_KEY = 'xfs_settings'; // one feed per browser; read once to migrate
@@ -373,6 +375,7 @@ export function startApp({ win, request, store, apiOrigin, version = null, updat
         const r = await api.checkVerify(acct(uid).feed.id, tweetId);
         const a = acct(uid);
         if (a?.feed) { a.feed.verified = { handle: r.verified_handle, at: r.verified_at }; a.verify = null; }
+        applyVerified([...verifiedList, r.verified_handle]);
         app.message = null;
         app.notice = `Verified as @${r.verified_handle}. You can delete the verification post now.`;
         break;
@@ -452,7 +455,14 @@ export function startApp({ win, request, store, apiOrigin, version = null, updat
   setInterval(() => { for (const u of uploaders.values()) u.flush(); }, FLUSH_MS);
   setInterval(() => app.updates?.check(), 3600e3);
 
-  const mount = () => { panel = mountPanel(doc, win, app); render(); };
+  // X accounts that have a verified feed get the gold check, on x.com and in the panel's posts.
+  const marker = createNameMarker(doc, win);
+  let verifiedList = [];
+  function applyVerified(list) { verifiedList = list; setVerified(list); marker.set(list); }
+  const loadVerified = () => api.verified().then(d => applyVerified(Array.isArray(d?.handles) ? d.handles : []), () => {});
+  setInterval(loadVerified, 3600e3);
+
+  const mount = () => { panel = mountPanel(doc, win, app); render(); loadVerified(); };
   if (doc.body) mount(); else doc.addEventListener('DOMContentLoaded', mount);
   return app;
 }

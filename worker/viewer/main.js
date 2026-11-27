@@ -3,7 +3,7 @@
 
 import { createApi } from '../../core/api.js';
 import { renderDirectory, renderFeed, renderSearch } from '../../core/browse.js';
-import { CSS, el } from '../../core/render.js';
+import { CSS, el, setVerified } from '../../core/render.js';
 
 const app = document.getElementById('app');
 const BASE = app.dataset.base === '/feeds' ? '/feeds' : '';
@@ -68,7 +68,7 @@ function ext(href, text) {
 const page = el(document, 'div', 'page');
 const top = el(document, 'header', 'top');
 const h1 = el(document, 'h1');
-const home = el(document, 'a', null, 'Shared X Feeds');
+const home = el(document, 'a', null, 'feeds.');
 home.href = HOME;
 h1.append(home);
 const intro = el(document, 'div', 'xfs-muted', 'Share your X feed publicly and view feeds shared by others');
@@ -154,3 +154,5 @@ function route() {
 
 addEventListener('popstate', route);
 route();
+// X accounts with a verified feed get the gold check in posts, including those already drawn.
+api.verified().then(d => setVerified(Array.isArray(d?.handles) ? d.handles : [], mount), () => {});

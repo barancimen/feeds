@@ -59,11 +59,20 @@ let log = '';
 dev.stdout.on('data', d => { log += d; });
 dev.stderr.on('data', d => { log += d; });
 
+// On this slow machine a `wrangler d1 execute` can take long enough for wrangler dev to close an idle
+// keep-alive connection that fetch then reuses. Such a request never reached the Worker, so send it again.
+async function fetchAgain(url, init) {
+  try { return await fetch(url, init); } catch (e) {
+    if (e.cause?.code !== 'UND_ERR_SOCKET') throw e;
+    return fetch(url, init);
+  }
+}
+
 async function call(method, p, body, token) {
   const headers = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(BASE + p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetchAgain(BASE + p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await res.text();
   let data = null;
   try { data = JSON.parse(text); } catch { data = text; }
@@ -294,6 +303,9 @@ try {
     mock.set(cross, oembed('mallory', `Code: ${codeA}`));
     assert.equal((await post(`${B.id}/verify/check`, { tweet_id: cross }, B.token)).status, 400);
     assert.notEqual(codeA, codeB2);
+
+    // Every account with a verified feed, for the gold check.
+    assert.deepEqual((await call('GET', '/api/verified')).data, { handles: ['Alice', 'bob'] });
   });
 
   await step('rate-limits feed creation: 100 new feeds an hour across the site', async () => {
@@ -315,19 +327,39 @@ try {
     sql("DELETE FROM feeds WHERE id LIKE 'fill%'");
   });
 
-  await step('cron expires old entries and orphaned tweets', async () => {
+  await step('cron expires old entries and orphaned tweets, except the demo feed\'s', async () => {
+    // @connectinator's feed (lnu1lpon6j) is kept for demos: here a copy of A's posts, all 15 days old.
+    const DEMO = 'lnu1lpon6j';
+    const old = Date.now() - 15 * 864e5;
+    sql(`INSERT INTO feeds (id, token_hash, label, created_at, last_push_at, foryou_at) VALUES ('${DEMO}', 'x', '@connectinator', ${old}, ${old}, ${old})`);
+    sql(`INSERT INTO items (feed_id, kind, tweet_id, hash, session, pos) SELECT '${DEMO}', kind, tweet_id, hash, ${old}, pos
+      FROM items WHERE feed_id = '${A.id}'`);
+    const demoCount = sql(`SELECT COUNT(*) AS n FROM items WHERE feed_id = '${DEMO}'`)[0].n;
+    assert.ok(demoCount > 0);
     sql(`UPDATE items SET session = session - ${15 * 864e5} WHERE feed_id = '${B.id}'`);
     sql(`UPDATE feeds SET foryou_at = foryou_at - ${15 * 864e5} WHERE id = '${B.id}'`);
     sql(`INSERT INTO items (feed_id, kind, tweet_id, hash, session, pos) SELECT 'gonegonego', kind, tweet_id, hash, session, pos
       FROM items WHERE feed_id = '${A.id}' LIMIT 3`); // as if uploaded while that feed was being deleted
-    const r = await fetch(`${BASE}/__scheduled?cron=17+3+*+*+*`);
+    const r = await fetchAgain(`${BASE}/__scheduled?cron=17+3+*+*+*`);
     assert.equal(r.status, 200);
     assert.deepEqual((await call('GET', `/api/feeds/${B.id}?kind=foryou`)).data.items, []);
     assert.equal(sql("SELECT COUNT(*) AS n FROM items WHERE feed_id = 'gonegonego'")[0].n, 0);
     assert.equal(sql("SELECT COUNT(*) AS n FROM tweets WHERE data LIKE '%FAKE TEXT%'")[0].n, 0);
     assert.deepEqual((await searchIds('q=fake')).results, []);
-    assert.deepEqual((await searchIds('q=original')).results[0].seen.map(s => s.feed_id), [A.id]);
+    const seen = (await searchIds('q=original')).results[0].seen;
+    assert.deepEqual(seen.map(s => [s.feed_id, !!s.demo]), [[A.id, false], [DEMO, true]]);
     assert.equal((await call('GET', `/api/feeds/${A.id}?kind=foryou&limit=100`)).data.items.length, recs.length + 3);
+
+    const demo = (await call('GET', `/api/feeds/${DEMO}?kind=foryou&limit=100`)).data;
+    assert.equal(demo.items.length, demoCount);
+    assert.equal(demo.feed.demo, true);
+    assert.equal(demo.feed.foryou_at, old); // its For You tab stays available
+    assert.equal((await call('GET', `/api/feeds/${A.id}`)).data.feed.demo, undefined);
+    const listed = (await call('GET', '/api/feeds?limit=100')).data.feeds;
+    assert.equal(listed.at(-1).id, DEMO); // still in the directory, last because it is the oldest
+    assert.equal(listed.at(-1).demo, true);
+    sql(`DELETE FROM items WHERE feed_id = '${DEMO}'`);
+    sql(`DELETE FROM feeds WHERE id = '${DEMO}'`);
   });
 
   await step('delete wipes the feed, its items and its tweets', async () => {
