@@ -68,7 +68,7 @@ function ext(href, text) {
 const page = el(document, 'div', 'page');
 const top = el(document, 'header', 'top');
 const h1 = el(document, 'h1');
-const home = el(document, 'a', null, 'feeds.');
+const home = el(document, 'a', null, 'feeds');
 home.href = HOME;
 h1.append(home);
 const intro = el(document, 'div', 'xfs-muted', 'Share your X feed publicly and view feeds shared by others');

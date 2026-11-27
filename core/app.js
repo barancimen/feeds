@@ -10,7 +10,7 @@ import { mountPanel } from './panel.js';
 import { createdTweet, extractFeed } from './parse.js';
 import { setVerified } from './render.js';
 import { KINDS } from './safe.js';
-import { createUpdateChecker } from './update.js';
+import { CHECK_MS, createUpdateChecker } from './update.js';
 import { createUploader, FLUSH_MS } from './uploader.js';
 import { createNameMarker } from './xmarks.js';
 
@@ -453,7 +453,7 @@ export function startApp({ win, request, store, apiOrigin, version = null, updat
     if (!handleOf(uid) && Date.now() - uidSince < HANDLE_WAIT_MS + 1500) render();
   }, 1000);
   setInterval(() => { for (const u of uploaders.values()) u.flush(); }, FLUSH_MS);
-  setInterval(() => app.updates?.check(), 3600e3);
+  setInterval(() => app.updates?.check(), CHECK_MS);
 
   // X accounts that have a verified feed get the gold check, on x.com and in the panel's posts.
   const marker = createNameMarker(doc, win);

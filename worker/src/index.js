@@ -83,7 +83,7 @@ async function route(req, env, ctx) {
   if (p === '/api/search' && m === 'GET') return search(req, env, url);
   if (p === '/api/verified' && m === 'GET') return listVerified(env);
   // The userscript checks this to offer updates.
-  if (p === '/api/version' && m === 'GET') return json({ version: VERSION }, 200, { 'cache-control': 'public, max-age=300' });
+  if (p === '/api/version' && m === 'GET') return json({ version: VERSION }, 200, { 'cache-control': 'no-store' });
   const v = p.match(/^\/api\/feeds\/([a-z0-9]{10})\/verify(\/check)?$/);
   if (v && m === 'POST') return v[2] ? checkVerify(req, env, v[1]) : startVerify(req, env, v[1]);
   const f = p.match(/^\/api\/feeds\/([a-z0-9]{10})(\/items)?$/);

@@ -1,8 +1,8 @@
-// Notices when a newer userscript has been published. Checks at most every 6 hours (remembered across
-// pages and tabs); "Later" hides the notice for a day.
+// Notices when a newer userscript has been published. Checks when the page loads and every 5 minutes after;
+// "Later" hides the notice for a day (in every tab).
 
 export const UPDATE_KEY = 'xfs_update';
-const CHECK_MS = 6 * 3600e3;
+export const CHECK_MS = 5 * 60e3;
 const SNOOZE_MS = 24 * 3600e3;
 const VERSION_RE = /^\d{1,5}(\.\d{1,5}){0,3}$/;
 
@@ -18,13 +18,12 @@ export function isNewer(a, b) {
 }
 
 export function createUpdateChecker({ api, store, version, onChange = () => {}, now = Date.now }) {
-  let state = { checkedAt: 0, latest: null, snoozed: null };
+  let state = { latest: null, snoozed: null };
 
   async function load() {
     const s = await store.get(UPDATE_KEY).catch(() => null);
     if (!s || typeof s !== 'object') return;
     state = {
-      checkedAt: Number(s.checkedAt) || 0,
       latest: isVersion(s.latest) ? s.latest : null,
       snoozed: s.snoozed && isVersion(s.snoozed.version) ? { version: s.snoozed.version, until: Number(s.snoozed.until) || 0 } : null,
     };
@@ -33,14 +32,11 @@ export function createUpdateChecker({ api, store, version, onChange = () => {}, 
   async function check() {
     if (!isVersion(version)) return;
     await load();
-    if (now() - state.checkedAt >= CHECK_MS) {
-      try {
-        const r = await api.version();
-        if (isVersion(r?.version)) state.latest = r.version;
-        state.checkedAt = now();
-        await store.set(UPDATE_KEY, state);
-      } catch (_) { /* offline or server trouble: try again at the next check */ }
-    }
+    try {
+      const r = await api.version();
+      if (isVersion(r?.version)) state.latest = r.version;
+      await store.set(UPDATE_KEY, state);
+    } catch (_) { /* offline or server trouble: try again at the next check */ }
     onChange();
   }
 

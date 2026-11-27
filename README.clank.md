@@ -46,7 +46,8 @@ and the userscript, so copies installed before the move keep working and update 
    The same post can legitimately appear in both Following and For You.
    **Upgrading from 0.1.x:** the old single feed is given to the account it was named after (or verified as);
    another account can claim it from its "Share?" prompt instead.
-4. **Updates.** The userscript checks `GET /api/version` at most every 6 hours and, when a newer version is out,
+4. **Updates.** The userscript checks `GET /api/version` when the page loads and every 5 minutes after (the
+   answer is never cached), and, when a newer version is out,
    shows "Update available" under the Feeds button; "Update now" opens the userscript URL so Tampermonkey or
    Violentmonkey can install it, "Later" hides it for a day.
 5. Anyone can browse: the panel's **Browse** tab, or `https://gestaltschaft.com/feeds` and `…/feeds/f/<feed-id>`.
