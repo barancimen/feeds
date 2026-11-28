@@ -12,14 +12,15 @@ Redeploy with `npm run deploy`, which builds against the live URL.
 
 The Worker owns only `gestaltschaft.com/feeds` and `/feeds/*` (two routes); the rest of gestaltschaft.com is a
 different Worker on a Custom Domain, and the path routes take precedence on their paths. The old
-`x-feed-share.barancimen321321.workers.dev` address redirects its pages to the new URL but still answers the API
-and the userscript, so copies installed before the move keep working and update themselves.
+`x-feed-share.barancimen321321.workers.dev` address redirects its home and feed pages to the new URL but still
+answers everything else, including the API and the userscript, so copies installed before the move keep working and
+update themselves.
 
 ## How it works
 
 1. The widget wraps `fetch`/`XMLHttpRequest` in the page and reads the `HomeTimeline` (For You) and
    `HomeLatestTimeline` (Following) GraphQL responses that x.com already loads. It never makes its own
-   requests to X; only posts you scroll past are seen.
+   requests to X, so it sees only the pages of posts x.com loads for the Home timeline as you scroll.
 2. **Every X account is asked first.** The widget tells accounts apart by X's `twid` cookie (the signed-in
    user's ID), read as each timeline request starts, so a response is credited to the account that loaded it even
    if the user switches accounts meanwhile. The first time an account shows up, "Share @handle's feeds?" pops up
@@ -39,7 +40,7 @@ and the userscript, so copies installed before the move keep working and update 
    stops that feed. Deleting a feed switches its account off and deletes its publish key; switching the account
    back on asks again and makes a new feed.
    Posts upload continuously as you scroll: about 1.5 s after each page of posts arrives, at most one upload
-   every 4 s per feed (the server allows 20 a minute), in feed order. Records are small (text, author
+   every 4 s per feed in each tab (the server allows 20 a minute), in feed order. Records are small (text, author
    handle/name/avatar, media thumbnails, quoted/retweeted post). Ads and posts by protected accounts are never captured.
    **Duplicates:** each tab queues a post once per feed kind; the server keeps one entry per feed, kind and post
    ID (first sighting wins, so a post that resurfaces later isn't repeated) and stores identical content once.
@@ -88,16 +89,19 @@ tick with a glow and no seal shape, so it can't be confused with X's badges.
 
 ## API
 
+Paths are under `https://gestaltschaft.com/feeds`.
+
 | Route | |
 |---|---|
 | `GET /api/feeds?q=&before=&limit=` | Recently active feeds, newest first; `q` filters by name, `before` is the `next` cursor |
 | `GET /api/feeds/:id?kind=&before=&limit=` | One feed's entries, newest session first |
 | `GET /api/search?q=&feed=&kind=&offset=&limit=` | Full-text post search (words AND-ed, last word is a prefix) |
-| `POST /api/feeds` · `POST /api/feeds/:id/items` · `DELETE /api/feeds/:id` | Create, upload (Bearer token), delete |
+| `POST /api/feeds` · `POST /api/feeds/:id/items` · `DELETE /api/feeds/:id` | Create, upload, delete (upload and delete need the Bearer token) |
 | `POST /api/feeds/:id/verify` · `POST /api/feeds/:id/verify/check {tweet_id}` | Get a one-time code; check the post containing it (Bearer token) |
 | `GET /api/verified` | Every X account that has a verified feed, for the gold check |
 | `GET /api/version` | Version of the published userscript (for the update notice) |
 | `GET /privacy` | Privacy policy (linked from the Chrome Web Store listing) |
+| `GET /x-feed-share.user.js` | The userscript, built for the URL the Worker was deployed with |
 
 ## Deploy
 
@@ -111,7 +115,7 @@ npm run deploy                                   # = node build.mjs --api https:
 ```
 
 The API base URL (which may include a path, like `/feeds`) is baked into the builds (`@connect`/`@updateURL` in the userscript, `host_permissions` in the
-manifest), so rebuild with `--api` before deploying.
+manifest), so rebuild with `--api` (or the `XFS_API` environment variable) before deploying.
 
 Optional: email the admin when a feed is created, through ntfy.sh. ntfy.sh refuses anonymous email, so make an account, verify
 the address under Account, and create an access token there. Then set two Worker secrets (`cd worker`):
@@ -125,10 +129,15 @@ The Worker sends `X-Email: yes`, which means the account's verified address, so 
 
 ## Install
 
+- **Chrome extension**: install [feeds](https://chromewebstore.google.com/detail/feeds/fcgmiifgidlkfggblfbabibjmdkamlmi)
+  from the Chrome Web Store, which the public page offers first. To try a local build, use `chrome://extensions` →
+  Developer mode → Load unpacked → `dist/extension`.
 - **Userscript**: open `https://gestaltschaft.com/feeds/x-feed-share.user.js` with Tampermonkey or Violentmonkey installed
   (or install `dist/x-feed-share.user.js`). It must run in the page context: in Violentmonkey keep
   "inject-into page" (set in the header); Tampermonkey on Chrome needs "Allow User Scripts" enabled.
-- **Chrome extension**: `chrome://extensions` → Developer mode → Load unpacked → `dist/extension`.
+
+Use the extension or the userscript, not both. They can't share a publish token, so each would make its own feed
+for the same account.
 
 ## Chrome Web Store
 
@@ -164,17 +173,20 @@ For local dev, apply the schema once with `cd worker && npx wrangler d1 execute 
 ## Layout
 
 ```
-core/        shared by both widgets (and render/browse by the public page)
+core/        shared by both widgets (and api/render/browse by the public page)
   capture.js   fetch/XHR hooks          parse.js   GraphQL -> records (ads/protected skipped)
   account.js   signed-in account, per-account settings     update.js  update notice
   safe.js      validation + URL allowlist, used by client, renderer and Worker
   uploader.js  ordered, batched, retrying uploads     api.js / host.js   backend client / token owner
-  render.js    tweet cards (DOM API only)             browse.js  directory + feed views
+  render.js    tweet cards (DOM API only)             browse.js  directory, feed and search views
   panel.js     the on-x.com panel                     app.js     wires it all together
+  xmarks.js    gold check next to names on x.com
 userscript/  GM_xmlhttpRequest wrapper
 extension/   MV3: MAIN-world main.js <-> bridge.js <-> background.js; icons/, store/ (Web Store listing)
 scripts/     publish-extension.mjs (Chrome Web Store upload + submit)
-worker/      src/index.js (API, public page, cron GC), schema.sql, viewer/ (public page script)
+worker/      src/index.js (API, public page, cron GC) and its helpers, schema.sql, viewer/ (public page script)
+test/        unit tests (npm test) and worker-smoke.mjs
+releases/    extension zips submitted to the Chrome Web Store
 build.mjs    esbuild -> dist/x-feed-share.user.js, dist/extension/ (+ zip), worker/src/*.gen.js
 ```
 
@@ -187,10 +199,11 @@ build.mjs    esbuild -> dist/x-feed-share.user.js, dist/extension/ (+ zip), work
   from `pbs.twimg.com`/`abs.twimg.com`. The public page sends a strict CSP.
 - Limits: 100 new feeds/hour across the site (counted in D1: Cloudflare's rate limiter only has 10 s and
   60 s windows, and per-IP hourly counts would mean storing IPs), 30 searches/min per IP, 20 uploads/min and 5,000 posts/day per feed,
-  100 posts per upload, newest 1,000 entries per feed and kind, 14-day expiry (daily cron). A search looks
+  10 verification checks/min per feed, 100 posts and 512 KB per upload, newest 1,000 entries per feed and kind, 14-day expiry (daily cron). A search looks
   at the 2,000 newest matching copies, which bounds its cost.
-- @connectinator's feed (`DEMO_FEEDS` in `worker/src/index.js`, matched by feed ID) never expires, so it can be
-  shown in demos. It stays in the directory, and wherever an age over 14 days is shown for it, the page adds
+- @connectinator's feed (`DEMO_FEEDS` in `worker/src/index.js`, matched by feed ID) is exempt from the 14-day
+  expiry, so it can be shown in demos, but it still keeps only its newest 1,000 entries per kind. It stays in the
+  directory, and wherever an age over 14 days is shown for it, the page adds
   "(this feed is kept beyond 14 days for demo purposes)".
 - Not yet: an opt-out list for authors, list timelines.
   If feed creation gets abused, put Turnstile in front of `POST /api/feeds`.
