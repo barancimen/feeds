@@ -39,7 +39,7 @@ a.gh svg{width:24px;height:24px;fill:currentColor}
 </head>
 <body>
 <main>
-<p><a href="${base || '/'}">← Shared X feeds</a></p>
+<p><a href="${base || '/'}">← feeds</a></p>
 <h1>Privacy policy</h1>
 <p class="muted">For the feeds browser extension, the X Feed Share userscript and this website. Last updated ${UPDATED}.</p>
 

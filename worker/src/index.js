@@ -430,7 +430,7 @@ const pageHtml = base => `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Shared X Feeds</title>
+<title>feeds</title>
 <style>html{overflow-y:scroll}</style>
 </head>
 <body>

@@ -135,7 +135,7 @@ function route() {
   const path = location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) || '/' : location.pathname;
   const m = path.match(/^\/f\/([a-z0-9]{10})$/);
   const q = params.get('q');
-  document.title = q ? `“${q}” · Shared X Feeds` : 'Shared X Feeds';
+  document.title = q ? `“${q}” · feeds` : 'feeds';
   if (m) {
     renderFeed(document, mount, api, m[1], {
       kind: params.get('kind'),
